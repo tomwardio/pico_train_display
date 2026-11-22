@@ -96,6 +96,7 @@ class Config:
       display: DisplayConfig,
       slow_station: str | None = None,
       min_departure_time: int = 0,
+      max_departure_time: int = 120,
       debug: DebugConfig = DebugConfig(),
   ):
     self.destination = destination
@@ -105,6 +106,7 @@ class Config:
     self.rtt = rtt
     self.display = display
     self.min_departure_time = min_departure_time
+    self.max_departure_time = max_departure_time
     self.debug = debug
     self.validate()
 

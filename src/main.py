@@ -233,6 +233,7 @@ def run(config: config_module.Config):
         config.rtt.token,
         slow_stations=slow_stations,
         min_departure_time=config.min_departure_time,
+        max_departure_time=config.max_departure_time,
     )
     gc.collect()
     micropython.mem_info()

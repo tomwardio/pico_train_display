@@ -36,7 +36,7 @@ _MAXRESPONSE_SIZE = 40 * 1024
 _TOKEN_REFRESH_MARGIN = 60
 
 
-def _parse_iso_datetime(dt: str) -> int:
+def from_utc_datetime(dt: str) -> int:
   """Parses an ISO 8601 / RFC3339 datetime string into UTC epoch seconds."""
   yyyy = int(dt[0:4])
   month = int(dt[5:7])
@@ -61,6 +61,13 @@ def _parse_iso_datetime(dt: str) -> int:
     tz_offset = sign * (tz_hh * 3600 + tz_mm * 60)
 
   return int(time.mktime((yyyy, month, dd, hh, mm, ss, 0, 0, 0))) - tz_offset
+
+
+def to_utc_datetime(utc_secs: int) -> str:
+  year, month, mday, hour, minute, second, _, _ = time.gmtime(utc_secs)
+  return (
+      f'{year:04d}-{month:02d}-{mday:02d}T{hour:02d}:{minute:02d}:{second:02d}Z'
+  )
 
 
 def _utc_to_uk_hhmm(utc_seconds: int) -> int:
@@ -301,7 +308,7 @@ def get_access_token(
   response_json = json.loads(response.content)
   token = response_json['token']
   valid_until_str = response_json.get('validUntil')
-  valid_until = _parse_iso_datetime(valid_until_str) if valid_until_str else 0
+  valid_until = from_utc_datetime(valid_until_str) if valid_until_str else 0
   del response_json
   gc.collect()
   return token, valid_until
@@ -355,16 +362,24 @@ def get_departures(
     endpoint: str,
     *,
     min_departure_time: int = 0,
+    max_departure_time: int = 120,
     buffer: memoryview | None = None,
     ssl_context: ssl.SSLContext | None = None,
     slow_stations: set[str] | None = None,
 ) -> Station:
   """Requests set of departures from->to provided stations."""
+
+  now = time.time()
+  time_from = to_utc_datetime(now + (min_departure_time * 60))
+  time_to = to_utc_datetime(now + (max_departure_time * 60))
+
   url = (
       endpoint
-      + '/gb-nr/location?code={station}&filterTo={destination}'.format(
+      + '/gb-nr/location?code={station}&filterTo={destination}&timeFrom={time_from}&timeTo={time_to}'.format(
           station=station,
           destination=destination,
+          time_from=time_from,
+          time_to=time_to,
       )
   )
   response = _http_request(
@@ -408,17 +423,12 @@ def get_departures(
         'displayAs'
     ) in ('CANCELLED', 'DIVERTED')
 
-    scheduled_utc = _parse_iso_datetime(scheduled_str)
+    scheduled_utc = from_utc_datetime(scheduled_str)
     realtime_utc = (
-        _parse_iso_datetime(realtime_str)
+        from_utc_datetime(realtime_str)
         if realtime_str != scheduled_str
         else scheduled_utc
     )
-
-    if min_departure_time > 0:
-      effective_utc = scheduled_utc if cancelled else realtime_utc
-      if time.time() + (min_departure_time * 60) > effective_utc:
-        continue
 
     departure_time = _utc_to_uk_hhmm(scheduled_utc)
     realtime_departure = _utc_to_uk_hhmm(realtime_utc)
@@ -475,8 +485,9 @@ class DepartureUpdater:
       destination: str,
       endpoint: str,
       token: str,
-      min_departure_time: int,
       *,
+      min_departure_time: int,
+      max_departure_time: int = 120,
       slow_stations: set[str] | None = None,
   ):
     self._station = station
@@ -486,6 +497,7 @@ class DepartureUpdater:
     self._access_token = None
     self._token_valid_until = 0
     self._min_departure_time = min_departure_time
+    self._max_departure_time = max_departure_time
     self._slow_stations = slow_stations
 
     self._lock = _thread.allocate_lock()
@@ -518,6 +530,7 @@ class DepartureUpdater:
         self._endpoint,
         slow_stations=self._slow_stations,
         min_departure_time=self._min_departure_time,
+        max_departure_time=self._max_departure_time,
         buffer=self._memoryview,
         ssl_context=self._ssl_context,
     )
