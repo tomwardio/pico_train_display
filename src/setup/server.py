@@ -140,7 +140,7 @@ async def _write_response(
     if content_type is None:
       raise ValueError('Must provide content_type if the response has content')
 
-    writer.write(f'Content-Type: {type}\r\n'.encode('utf8'))
+    writer.write(f'Content-Type: {content_type}\r\n'.encode('utf8'))
     writer.write(f'Content-Length: {len(content)}\r\n'.encode('utf8'))
     writer.write('\r\n'.encode('utf8'))
     writer.write(content)

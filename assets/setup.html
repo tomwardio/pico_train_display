@@ -1,156 +1,98 @@
 <!DOCTYPE html>
-<html>
-
+<html lang="en">
 <head>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Pico Train Display Setup</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pico Train Display Setup</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:20px 16px 40px;background:#111318;color:#f1f5f9;font:15px/1.45 system-ui,-apple-system,sans-serif}
+main{max-width:460px;margin:0 auto}
+h1{margin:0 0 4px;font-size:1.45rem;letter-spacing:-.01em}
+.sub,.hint{margin:0 0 18px;font-size:.85rem;color:#94a3b8}
+.hint{margin:4px 0 0;font-size:.8rem}
+a{color:#fbbf24}
+section,details{background:#1b1f27;border:1px solid #2b3240;border-radius:12px;padding:16px;margin-bottom:14px}
+h2,summary{margin:0;font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#f59e0b}
+summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:1.1rem;line-height:1}
+details[open] summary::after{content:"\2212"}
+label{display:block;margin-top:12px;font-size:.875rem;color:#cbd5e1}
+input:not([type=checkbox]),select{display:block;width:100%;margin-top:5px;padding:10px 12px;background:#111318;color:#f1f5f9;border:1px solid #2e3646;border-radius:8px;font:inherit}
+input:focus,select:focus{outline:none;border-color:#f59e0b;box-shadow:0 0 0 3px #f59e0b33}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.chk{display:flex;align-items:center;justify-content:space-between;cursor:pointer}
+.chk input{width:18px;height:18px;margin:0;accent-color:#f59e0b}
+button{width:100%;padding:12px;border:0;border-radius:8px;background:#f59e0b;color:#111318;font:600 1rem inherit;cursor:pointer}
+button:hover{background:#fbbf24}
+button:disabled{opacity:.6;cursor:wait}
+#result{margin:12px 0 0;padding:12px;border-radius:8px;font-size:.9rem}
+#result:empty{display:none}
+.ok{background:#052e16;border:1px solid #166534;color:#86efac}
+.err{background:#450a0a;border:1px solid #991b1b;color:#fca5a5}
+</style>
 </head>
-<script>
-  async function onSubmit(event) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
-
-    const request = {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(Object.fromEntries(data)),
-      redirect: "follow",
-    }
-    const response = await fetch(form.action, request);
-    console.log(response)
-    if (response.ok) {
-      document.getElementById("result").innerHTML = "Saved configuration!";
-    } else {
-      document.getElementById("result").innerHTML = await response.text();
-    }
-    return response;
-  }
-</script>
-<h1>Pico Train Display Setup</h1>
-<form id="form" action="/submit" onsubmit="onSubmit(event)" method="post">
-  <table>
-    <tr>
-      <th colspan=2>
-        <h2>WiFi Settings</h2>
-      </th>
-    </tr>
-    <tr>
-      <td><label for="wifi[ssid]">Network name:</label></td>
-      <td><input type="text" id="wifi[ssid]" name="wifi[ssid]" required></td>
-    </tr>
-    <tr>
-      <td><label for="wifi[password]">Password:</label></td>
-      <td>
-        <input type="password" id="wifi[password]" name="wifi[password]" placeholder="Enter password">
-      </td>
-    </tr>
-
-    <tr>
-      <th colspan=2>
-        <h2>Realtime Trains API Settings</h2>
-      </th>
-    </tr>
-    <tr>
-      <td colspan=2>
-        Visit <a href="https://api-portal.rtt.io/">https://api-portal.rtt.io/</a> to register
-        and obtain an API refresh token.
-      </td>
-    </tr>
-    <tr>
-      <td><label for="rtt[endpoint]">Endpoint URL:</label></td>
-      <td>
-        <input type="text" id="rtt[endpoint]" name="rtt[endpoint]" value="https://data.rtt.io" required>
-      </td>
-    </tr>
-    <tr>
-      <td><label for="rtt[token]">Refresh Token:</label></td>
-      <td>
-        <input type="password" id="rtt[token]" name="rtt[token]" placeholder="Enter token" required>
-      </td>
-    </tr>
-    <tr>
-      <td><label for="rtt[update_interval]:int">Update interval (in seconds):</label></td>
-      <td>
-        <input type="number" id="rtt[update_interval]:int" name="rtt[update_interval]:int" value=20 required>
-      </td>
-    </tr>
-
-    <tr>
-      <th colspan=2>
-        <h2>Train Options</h2>
-      </th>
-    </tr>
-    <tr>
-      <td colspan=2>
-        Visit <a href=https://en.wikipedia.org/wiki/UK_railway_stations>wikipedia</a>
-        to find the 3-letter station code.
-      </td>
-    <tr>
-      <td><label for="station">Station (3-letter code):</label></td>
-      <td><input type="text" id="station" name="station" required></td>
-    </tr>
-    <tr>
-      <td><label for="destination">Destination (3-letter code):</label></td>
-      <td><input type="text" id="destination" name="destination" required></td>
-    </tr>
-    <tr>
-      <td><label for="min_departure_time:int">Minimum departure time (mins):</label></td>
-      <td><input type="text" id="min_departure_time:int" name="min_departure_time:int" value=0 required></td>
-    </tr>
-    <tr>
-      <td><label for="max_departure_time:int">Maximum departure time (mins):</label></td>
-      <td><input type="text" id="max_departure_time:int" name="max_departure_time:int" value=90 required></td>
-    </tr>
-    <tr>
-      <td><label for="slow_station">Slow Station (3-letter code):</label></td>
-      <td><input type="text" id="slow_station" name="slow_station"></td>
-    </tr>
-
-    <tr>
-      <th colspan=2>
-        <h2>Display Options</h2>
-      </th>
-    </tr>
-    <tr>
-      <td><label for="display[flip]:bool">Flip display:</label></td>
-      <td><input type="checkbox" id="display[flip]:bool" name="display[flip]:bool"></td>
-    </tr>
-    <tr>
-      <td><label for="display[active_time]">Active time (optional):</label></td>
-      <td><input type="text" id="display[active_time]" name="display[active_time]"></td>
-    </tr>
-
-    <tr>
-      <th colspan=2>
-        <h2>Advanced</h2>
-      </th>
-    </tr>
-    <tr>
-      <td><label for="display[type]">Display type:</label></td>
-      <td>
-        <select id="display[type]" name="display[type]">
-          <option value="ssd1322">SSD 1322</option>
-          <option value="epd29b">ePaper 2.9 Model B</option>
-        </select>
-      </td>
-    </tr>
-    <tr>
-      <td><label for="display[refresh]:int">Refresh rate (per second):</label></td>
-      <td><input type="number" id="display[refresh]:int" name="display[refresh]:int" value=30 required></td>
-    </tr>
-    <tr>
-      <td><label for="debug[log]:bool">Save debug logs:</label></td>
-      <td><input type="checkbox" id="debug[log]:bool" name="debug[log]:bool"></td>
-    </tr>
-  </table>
-  <br>
-  <tr>
-    <td><input type="submit" value="Save Settings"></td>
-    <td>
-      <p id="result"></p>
-    </td>
-  </tr>
+<body>
+<main>
+<h1>Pico Train Display</h1>
+<p class="sub">Configure WiFi, Realtime Trains API, and display settings.</p>
+<form id="form" action="/submit" method="post">
+<section>
+<h2>WiFi Settings</h2>
+<label>Network name<input type="text" name="wifi[ssid]" autocomplete="off" required></label>
+<label>Password<input type="password" name="wifi[password]" placeholder="Enter password"></label>
+</section>
+<section>
+<h2>Realtime Trains API</h2>
+<p class="hint">Register at <a href="https://api-portal.rtt.io/" target="_blank" rel="noopener">api-portal.rtt.io</a> to obtain a refresh token.</p>
+<label>Endpoint URL<input type="url" name="rtt[endpoint]" value="https://data.rtt.io" required></label>
+<label>Refresh token<input type="password" name="rtt[token]" placeholder="Enter token" required></label>
+<label>Update interval (seconds)<input type="number" name="rtt[update_interval]:int" value="20" min="1" required></label>
+</section>
+<section>
+<h2>Train Options</h2>
+<p class="hint">Find 3-letter station codes on <a href="https://en.wikipedia.org/wiki/UK_railway_stations" target="_blank" rel="noopener">Wikipedia</a>.</p>
+<div class="row">
+<label>Station<input type="text" name="station" maxlength="3" placeholder="e.g. PAD" required></label>
+<label>Destination<input type="text" name="destination" maxlength="3" placeholder="e.g. RDG" required></label>
+</div>
+<div class="row">
+<label>Min departure (mins)<input type="number" name="min_departure_time:int" value="0" min="0" required></label>
+<label>Max departure (mins)<input type="number" name="max_departure_time:int" value="90" min="1" required></label>
+</div>
+<label>Slow station (optional, 3-letter code)<input type="text" name="slow_station" maxlength="3" placeholder="e.g. EAL"></label>
+</section>
+<section>
+<h2>Display Options</h2>
+<label class="chk">Flip display (enable for hanging style)<input type="checkbox" name="display[flip]:bool"></label>
+<label>Active time (optional)<input type="text" name="display[active_time]" placeholder="e.g. daily:0700-2200"></label>
+<p class="hint">Format: daily, weekdays, or weekend followed by :HHMM-HHMM (24h, e.g. weekdays:0700-0930). Leave blank to keep display always on.</p>
+</section>
+<details>
+<summary>Advanced</summary>
+<label>Display type<select name="display[type]">
+<option value="ssd1322">SSD 1322</option>
+<option value="epd29b">ePaper 2.9 Model B</option>
+</select></label>
+<label>Refresh rate (per second)<input type="number" name="display[refresh]:int" value="20" min="1" required></label>
+<label class="chk">Save debug logs<input type="checkbox" name="debug[log]:bool"></label>
+</details>
+<button id="btn" type="submit">Save Settings</button>
+<p id="result" role="status"></p>
 </form>
-
+</main>
+<script>
+document.getElementById("form").onsubmit=async e=>{
+e.preventDefault();
+const f=e.currentTarget,b=document.getElementById("btn"),r=document.getElementById("result");
+b.disabled=true;r.className="";r.textContent="";
+try{
+const res=await fetch(f.action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.fromEntries(new FormData(f))),redirect:"follow"});
+if(res.ok){r.className="ok";r.textContent="Saved configuration!";}
+else{r.className="err";r.textContent=await res.text()||"Error saving settings.";b.disabled=false;}
+}catch(err){r.className="err";r.textContent="Connection error: "+err.message;b.disabled=false;}
+};
+</script>
+</body>
 </html>
