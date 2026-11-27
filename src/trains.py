@@ -216,6 +216,7 @@ def _http_request(
       content = s.read()
   finally:
     s.close()
+    gc.collect()
 
   return Response(status, headers, content)
 
@@ -446,7 +447,7 @@ def get_departures(
       response_json.get('query', {}).get('location', {}).get('description')
       or station
   )
-  del response_json
+  del response_json, services
   gc.collect()  # Explicitly delete and GC JSON objects before reusing buffer.
 
   slow_service_ids = set()
