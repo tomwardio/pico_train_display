@@ -104,8 +104,9 @@ def _reconnect(wlan: network.WLAN, ssid: str, password: str):
       return
 
     time.sleep(1)
-  raise TimeoutError(
-      'Failed to reconnect to wifi in {} secs'.format(_CONNECT_TIMEOUT)
+  raise OSError(
+      errno.ETIMEDOUT,
+      'Failed to reconnect to wifi in {} secs'.format(_CONNECT_TIMEOUT),
   )
 
 
@@ -116,7 +117,7 @@ def _configure_time():
       ntptime.settime()
       break
     except OSError:
-      pass
+      time.sleep_ms(100)
   t = time.localtime()
   logging.log('Time set to UTC {}/{}/{} {}:{}', *t[:5])
 
@@ -186,8 +187,8 @@ def _render_thread(
         if active_time is not None and not active_time.in_range(now):
           state = _ScreenState.ENTER_NON_ACTIVE
         elif main_display.render(now):
-          gc.collect()
           screen.flush()
+          gc.collect()
       elif state == _ScreenState.ENTER_NON_ACTIVE:
         logging.log(
             'Detected non-active time {} sleeping...', utils.get_uk_time()
@@ -211,7 +212,6 @@ def _render_thread(
       else:
         raise ValueError('Unrecognized screen state: {}'.format(state))
 
-      gc.collect()
       elapsed = time.ticks_diff(time.ticks_us(), start)
       sleep_for = sleep_time_us - elapsed
       if sleep_for > 0:
@@ -225,6 +225,7 @@ def run(config: config_module.Config):
   screen = display.create(config.display.type, config.display.flip)
   main_running = _thread.allocate_lock()
   thread_running = _thread.allocate_lock()
+  reset_timer = None
   try:
     main_running.acquire()
     slow_stations = set([config.slow_station]) if config.slow_station else None
@@ -239,7 +240,7 @@ def run(config: config_module.Config):
     )
     gc.collect()
     micropython.mem_info()
-    gc.threshold(gc.mem_free() // 4 + gc.mem_alloc())
+    gc.threshold(gc.mem_free() // 4)
 
     reset_timer = machine.Timer(-1)
     reset_timer.init(
@@ -298,7 +299,7 @@ def run(config: config_module.Config):
 
     logging.log('Start render loop')
     reset_timer.deinit()
-    del reset_timer
+    reset_timer = None
     _ = _thread.start_new_thread(
         _render_thread,
         (screen, departure_updater, config, main_running, thread_running),
@@ -318,8 +319,10 @@ def run(config: config_module.Config):
             break
           except (OSError, ValueError) as e:
             # Catch transient network or HTTP issues and retry
-            if isinstance(e, OSError) and e.errno == errno.ECONNABORTED:
-              logging.log('Received ECONNABORTED error, try reconnecting...')
+            if not wlan.isconnected() or (
+                isinstance(e, OSError) and e.errno == errno.ECONNABORTED
+            ):
+              logging.log('Connection lost, try reconnecting...')
               _reconnect(wlan, config.wifi.ssid, config.wifi.password)
             logging.log(
                 'Train update attempt {}/{} failed!', attempt, _MAX_ATTEMPTS
@@ -333,6 +336,8 @@ def run(config: config_module.Config):
         time.sleep(1)
   finally:
     logging.log('Main thread closing...')
+    if reset_timer is not None:
+      reset_timer.deinit()
     main_running.release()
 
     # Wait for thread lock to be released, which indicates the thread has

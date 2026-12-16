@@ -139,11 +139,17 @@ def _http_request(
   s = socket.socket(addr[0], socket.SOCK_STREAM, addr[2])
 
   try:
-    s.connect(addr[-1])
+    if timeout is not None:
+      s.setblocking(False)
+    try:
+      s.connect(addr[-1])
+    except OSError as e:
+      if e.errno != errno.EINPROGRESS:
+        raise
 
     p = select.poll()
     p.register(s, select.POLLOUT)
-    result = p.poll(timeout if timeout is not None else -1)
+    result = p.poll(timeout * 1000 if timeout is not None else -1)
     if not result:
       raise OSError(errno.ETIMEDOUT, 'Timed out connecting to socket.')
 
@@ -156,11 +162,16 @@ def _http_request(
       else:
         s = ssl.wrap_socket(s, server_hostname=host)
 
-    s.write('GET /{} HTTP/1.0\r\n'.format(path))
-    s.write('Host: {}\r\n'.format(host))
-    if bearer_token is not None:
-      s.write('Authorization: Bearer {}\r\n'.format(bearer_token))
-    s.write('Connection: close\r\n\r\n')
+    auth_header = (
+        'Authorization: Bearer {}\r\n'.format(bearer_token)
+        if bearer_token is not None
+        else ''
+    )
+    s.write(
+        'GET /{} HTTP/1.0\r\nHost: {}\r\n{}Connection: close\r\n\r\n'.format(
+            path, host, auth_header
+        )
+    )
 
     http_status = s.readline().split(None, 2)
     if len(http_status) < 2:
@@ -174,15 +185,15 @@ def _http_request(
       header = s.readline()
       if not header or header == b'\r\n':
         break
-      if header.startswith(b'Location:') and not 200 <= status <= 299:
-        if status in [301, 302, 303, 307, 308]:
-          redirect = str(header[9:].strip(), 'utf-8')
-        else:
-          raise NotImplementedError('Redirect %d not yet supported!' % status)
+      header = str(header, 'utf-8')
+      k, v = header.split(':', 1)
+      headers[k.lower()] = v.strip()
+
+    if 'location' in headers and not 200 <= status <= 299:
+      if status in (301, 302, 303, 307, 308):
+        redirect = headers['location']
       else:
-        header = str(header, 'utf-8')
-        k, v = header.split(':', 1)
-        headers[k.lower()] = v.strip()
+        raise NotImplementedError('Redirect %d not yet supported!' % status)
 
   except Exception:
     # Always close socket on any exception
@@ -192,8 +203,8 @@ def _http_request(
   if status == 429 and retry:
     retry_after = int(headers.get('retry-after', 0))
     logging.log('Too many requests. Retry in {}s'.format(retry_after))
-    time.sleep(retry_after)
     s.close()
+    time.sleep(retry_after)
     return _http_request(
         url,
         bearer_token=bearer_token,
@@ -224,9 +235,17 @@ def _http_request(
                 content_length, len(buffer)
             )
         )
-      else:
-        length = s.readinto(buffer) or 0
-        content = buffer[:length]
+      total = 0
+      while total < len(buffer):
+        n = s.readinto(buffer[total:])
+        if not n:
+          break
+        total += n
+      if content_length < 0 and total == len(buffer) and s.read(1):
+        raise ValueError(
+            'Response exceeded buffer size! Buffer {}'.format(len(buffer))
+        )
+      content = buffer[:total]
     else:
       content = s.read()
   finally:
@@ -362,6 +381,10 @@ def get_rate_limits(
       ssl_context=ssl_context,
       retry=False,
   )
+  if response.status_code not in (200, 429):
+    raise ValueError(
+        'Error getting rate limits! {}'.format(response.status_code)
+    )
   return RateLimits(
       (
           int(response.headers.get('x-ratelimit-remaining-minute', 0)),
@@ -379,6 +402,8 @@ def _get_service_ids(
     bearer_token: str,
     endpoint: str,
     *,
+    time_from: str | None = None,
+    time_to: str | None = None,
     buffer: memoryview | None = None,
     ssl_context: ssl.SSLContext | None = None,
 ) -> set[str]:
@@ -389,6 +414,10 @@ def _get_service_ids(
       station=station,
       destination=destination,
   )
+  if time_from is not None:
+    url += '&timeFrom=' + time_from
+  if time_to is not None:
+    url += '&timeTo=' + time_to
   response = _http_request(
       url,
       bearer_token=bearer_token,
@@ -433,7 +462,7 @@ def get_departures(
   time_to = to_utc_datetime(now + (max_departure_time * 60))
 
   url = (
-      endpoint
+      endpoint.rstrip('/')
       + '/gb-nr/location?code={station}&filterTo={destination}&timeFrom={time_from}&timeTo={time_to}'.format(
           station=station,
           destination=destination,
@@ -517,6 +546,8 @@ def get_departures(
               slow_station,
               bearer_token,
               endpoint,
+              time_from=time_from,
+              time_to=time_to,
               buffer=buffer,
               ssl_context=ssl_context,
           )

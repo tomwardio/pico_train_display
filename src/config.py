@@ -33,7 +33,7 @@ class RttConfig:
   def validate(self):
     if self.update_interval <= 0:
       raise ValueError(
-          f'RTT update interval must be > 0! {self.update_interval=}'
+          f'RTT update interval must be > 0! update_interval={self.update_interval}'
       )
 
 
@@ -126,6 +126,12 @@ class Config:
       raise ValueError(
           'Minimum departure time must be >= 0! '
           f'min_departure_time={self.min_departure_time}'
+      )
+    if self.max_departure_time <= self.min_departure_time:
+      raise ValueError(
+          'Maximum departure time must be > minimum departure time! '
+          f'min_departure_time={self.min_departure_time}, '
+          f'max_departure_time={self.max_departure_time}'
       )
     self.debug.validate()
 

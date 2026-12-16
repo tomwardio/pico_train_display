@@ -19,7 +19,6 @@
 """Module for parsing active times."""
 
 import re
-import time
 
 import micropython
 
@@ -37,25 +36,20 @@ class TimeRange:
 
   def __init__(self, dates: Dates, start_hhmm: int, end_hhmm: int):
     self._dates = dates
-    self._start_hh, self._start_mm = divmod(start_hhmm, 100)
-    self._end_hh, self._end_mm = divmod(end_hhmm, 100)
+    start_hh, start_mm = divmod(start_hhmm, 100)
+    end_hh, end_mm = divmod(end_hhmm, 100)
+    self._start_secs = start_hh * 3600 + start_mm * 60
+    self._end_secs = end_hh * 3600 + end_mm * 60
 
   def in_range(self, t: tuple[int, ...]) -> bool:
     day = t[6]
-    if self._dates == Dates.WEEKDAYS and day > 5:
+    if self._dates == Dates.WEEKDAYS and day >= 5:
       return False
-    elif self._dates == Dates.WEEKEND and day <= 5:
+    elif self._dates == Dates.WEEKEND and day < 5:
       return False
 
-    start_time = time.mktime(
-        (t[0], t[1], t[2], self._start_hh, self._start_mm, 0, 0, 0)
-    )
-    end_time = time.mktime(
-        (t[0], t[1], t[2], self._end_hh, self._end_mm, 0, 0, 0)
-    )
-
-    now_time = time.mktime(t)
-    return now_time >= start_time and now_time <= end_time
+    now_secs = t[3] * 3600 + t[4] * 60 + t[5]
+    return self._start_secs <= now_secs <= self._end_secs
 
 
 def parse(config: str) -> TimeRange:

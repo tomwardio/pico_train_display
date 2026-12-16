@@ -32,10 +32,9 @@ def set_logging_file(path: str):
 
 
 def _log_message(prefix: str, msg, *args, **kwargs):
-  args = args or []
-  kwargs = kwargs or {}
-  msg = '{} {}'.format(prefix, str(msg).format(*args, **kwargs))
-  print(msg)
+  if args or kwargs:
+    msg = str(msg).format(*args, **kwargs)
+  print(prefix, msg)
 
 
 def log(msg, *args, **kwargs):

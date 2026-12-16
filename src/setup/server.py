@@ -48,7 +48,7 @@ def _parse_json_request(data: dict[str, str]):
         elif v.lower() in {'off', 'false'}:
           v = False
         else:
-          ValueError(f'Unrecognized boolean value for key {k}, {v=}')
+          raise ValueError(f'Unrecognized boolean value for key {k}, v={v}')
       else:
         raise ValueError(f'Unrecognized value type for key "{k}"')
 
@@ -64,10 +64,10 @@ async def _parse_headers(reader: asyncio.StreamReader):
   headers = {}
   while True:
     header = await reader.readline()
-    if header == b'\r\n':
+    if not header or header == b'\r\n':
       break
-    name, value = header.decode().strip().split(': ', 1)
-    headers[name.lower()] = value
+    name, value = header.decode().split(':', 1)
+    headers[name.strip().lower()] = value.strip()
   return headers
 
 
@@ -81,45 +81,26 @@ async def _read_request(reader: asyncio.StreamReader):
   content = None
   if content_length > 0:
     content = await reader.readexactly(content_length)
-    if content_type == 'application/json':
-      content = _parse_json_request(json.loads(content.decode()))
+    if (
+        content_type
+        and content_type.split(';', 1)[0].strip().lower() == 'application/json'
+    ):
+      content = _parse_json_request(json.loads(content))
     else:
-      raise ValueError(f'Unrecognized request content! {content_type=}')
+      raise ValueError(
+          f'Unrecognized request content! content_type={content_type}'
+      )
 
   return content
 
 
+_CHUNK_SIZE = 512
+
 _STATUS_TO_MESSAGE = {
     200: 'OK',
-    201: 'Created',
-    202: 'Accepted',
-    203: 'Non-Authoritative Information',
-    204: 'No Content',
-    205: 'Reset Content',
-    206: 'Partial Content',
-    300: 'Multiple Choices',
-    301: 'Moved Permanently',
-    302: 'Found',
-    303: 'See Other',
-    304: 'Not Modified',
-    305: 'Use Proxy',
-    306: 'Switch Proxy',
-    307: 'Temporary Redirect',
-    308: 'Permanent Redirect',
     400: 'Bad Request',
-    401: 'Unauthorized',
-    403: 'Forbidden',
     404: 'Not Found',
-    405: 'Method Not Allowed',
-    406: 'Not Acceptable',
-    408: 'Request Timeout',
-    409: 'Conflict',
-    410: 'Gone',
-    414: 'URI Too Long',
-    415: 'Unsupported Media Type',
-    416: 'Range Not Satisfiable',
     500: 'Internal Server Error',
-    501: 'Not Implemented',
 }
 
 
@@ -131,25 +112,26 @@ async def _write_response(
     content: bytes | None = None,
     content_type: str | None = None,
 ):
+  if content is not None and content_type is None:
+    raise ValueError('Must provide content_type if the response has content')
+
   status_message = _STATUS_TO_MESSAGE[status]
   writer.write(f'HTTP/1.1 {status} {status_message}\r\n'.encode('utf8'))
   for k, v in headers.items():
     writer.write(f'{k}: {v}\r\n'.encode('utf8'))
 
   if content is not None:
-    if content_type is None:
-      raise ValueError('Must provide content_type if the response has content')
-
     writer.write(f'Content-Type: {content_type}\r\n'.encode('utf8'))
     writer.write(f'Content-Length: {len(content)}\r\n'.encode('utf8'))
-    writer.write('\r\n'.encode('utf8'))
-    writer.write(content)
-  else:
-    writer.write('\r\n'.encode('utf8'))
+    writer.write(b'\r\n')
     await writer.drain()
-
-  writer.close()
-  await writer.wait_closed()
+    mv = content if isinstance(content, memoryview) else memoryview(content)
+    for i in range(0, len(mv), _CHUNK_SIZE):
+      writer.write(mv[i : i + _CHUNK_SIZE])
+      await writer.drain()
+  else:
+    writer.write(b'\r\n')
+    await writer.drain()
 
 
 async def _server_request(
@@ -158,32 +140,43 @@ async def _server_request(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
 ):
-  request = await reader.readline()
   try:
-    method, uri, _ = request.decode().split()
-  except:
-    await _write_response(
-        writer, 500, content='Error parsing request!'.encode('utf8')
-    )
-    raise
-
-  request_content = await _read_request(reader)
-  if uri == '/':
-    await _write_response(
-        writer, 200, content=content.data(), content_type='text/html'
-    )
-  elif uri == '/submit' and method == 'POST':
+    request = await reader.readline()
+    if not request:
+      return
     try:
-      callback(request_content)
-      await _write_response(writer, 200)
-      close_event.set()
+      method, uri, _ = request.decode().split()
+    except ValueError:
+      await _write_response(
+          writer,
+          400,
+          content=b'Error parsing request!',
+          content_type='text/plain',
+      )
+      return
+
+    try:
+      request_content = await _read_request(reader)
+      if uri == '/':
+        await _write_response(
+            writer, 200, content=content.data(), content_type='text/html'
+        )
+      elif uri == '/submit' and method == 'POST':
+        callback(request_content)
+        await _write_response(writer, 200)
+        close_event.set()
+      else:
+        await _write_response(writer, 404)
     except ValueError as e:
       await _write_response(
-          writer, 404, content=str(e).encode('utf8'), content_type='text/plain'
+          writer, 400, content=str(e).encode('utf8'), content_type='text/plain'
       )
     except:
       await _write_response(writer, 500)
       raise
+  finally:
+    writer.close()
+    await writer.wait_closed()
 
 
 async def start(callback, event: asyncio.Event) -> asyncio.Server:
