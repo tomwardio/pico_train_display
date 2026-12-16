@@ -15,7 +15,7 @@
     "refresh": 30,
     "type": "ssd1322",
     "flip": false,
-    "active_time": ""
+    "active_time": "daily:0700-2300"
   },
   "debug_log": false
 }

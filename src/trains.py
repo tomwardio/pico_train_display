@@ -109,6 +109,7 @@ def _http_request(
     timeout: int | None = None,
     buffer: memoryview | None = None,
     ssl_context: ssl.SSLContext | None = None,
+    retry: bool = True,
 ) -> Response:
   """Send HTTP GET request and return Response.
 
@@ -181,12 +182,26 @@ def _http_request(
       else:
         header = str(header, 'utf-8')
         k, v = header.split(':', 1)
-        headers[k] = v.strip()
+        headers[k.lower()] = v.strip()
 
   except Exception:
     # Always close socket on any exception
     s.close()
     raise
+
+  if status == 429 and retry:
+    retry_after = int(headers.get('retry-after', 0))
+    logging.log('Too many requests. Retry in {}s'.format(retry_after))
+    time.sleep(retry_after)
+    s.close()
+    return _http_request(
+        url,
+        bearer_token=bearer_token,
+        timeout=timeout,
+        buffer=buffer,
+        ssl_context=ssl_context,
+        retry=False,
+    )
 
   if redirect is not None:
     s.close()
@@ -313,6 +328,49 @@ def get_access_token(
   del response_json
   gc.collect()
   return token, valid_until
+
+
+class RateLimits:
+
+  def __init__(self, rate_limits: tuple[int, ...], retry_after: int):
+    self._rate_limits = rate_limits
+    self._retry_after = retry_after
+
+  def rate_limits(self) -> tuple[int, ...]:
+    return self._rate_limits
+
+  def has_quota(self) -> bool:
+    return all(self._rate_limits)
+
+  def retry_after(self) -> int:
+    return self._retry_after
+
+
+def get_rate_limits(
+    access_token: str,
+    endpoint: str,
+    *,
+    buffer: memoryview | None = None,
+    ssl_context: ssl.SSLContext | None = None,
+) -> RateLimits:
+  url = endpoint.rstrip('/') + '/api/info'
+  response = _http_request(
+      url,
+      bearer_token=access_token,
+      timeout=_REQUEST_TIMEOUT,
+      buffer=buffer,
+      ssl_context=ssl_context,
+      retry=False,
+  )
+  return RateLimits(
+      (
+          int(response.headers.get('x-ratelimit-remaining-minute', 0)),
+          int(response.headers.get('x-ratelimit-remaining-hour', 0)),
+          int(response.headers.get('x-ratelimit-remaining-day', 0)),
+          int(response.headers.get('x-ratelimit-remaining-week', 0)),
+      ),
+      int(response.headers.get('retry-after', 0)),
+  )
 
 
 def _get_service_ids(
@@ -507,7 +565,7 @@ class DepartureUpdater:
     self._memoryview = memoryview(self._buffer)
     self._ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
-  def _get_access_token(self, force: bool = False) -> str:
+  def _update_access_token(self, force: bool = False) -> str:
     if (
         force
         or self._access_token is None
@@ -523,7 +581,7 @@ class DepartureUpdater:
 
   def update(self):
     """Updates the set of departures for a given station."""
-    access_token = self._get_access_token()
+    access_token = self._update_access_token()
     departures = get_departures(
         self._station,
         self._destination,
@@ -537,6 +595,15 @@ class DepartureUpdater:
     )
     with self._lock:
       self._departures = departures
+
+  def rate_limits(self) -> RateLimits:
+    access_token = self._update_access_token()
+    return get_rate_limits(
+        access_token,
+        self._endpoint,
+        buffer=self._memoryview,
+        ssl_context=self._ssl_context,
+    )
 
   def departures(self) -> tuple[Departure, ...]:
     """Returns tuple of departures."""

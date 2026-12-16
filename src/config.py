@@ -56,7 +56,7 @@ class DisplayConfig:
       refresh: int,
       type: str,
       flip: bool = False,
-      active_time: str | None = None,
+      active_time: str | None = 'daily:0700-2300',
   ):
     self.refresh = refresh
     self.type = type

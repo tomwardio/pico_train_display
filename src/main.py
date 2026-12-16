@@ -45,7 +45,9 @@ import widgets
 
 _WIFI_CONNECT = 'Connecting'
 _LOADING_DEPARTURES = 'Loading train departures...'
+_AUTHENTICATING = 'Authenticating...'
 _DISPLAY_NOT_ACTIVE = 'Outside active hours, going to sleep...'
+_OUT_OF_QUOTA = 'Out of quota! Going to sleep for {}s.'
 
 _SETUP_WIFI_SSID = 'Pico Train Display'
 _SETUP_WIFI_PASSWORD = '12345678'
@@ -249,8 +251,40 @@ def run(config: config_module.Config):
     wlan = _connect(config.wifi.ssid, config.wifi.password, screen=screen)
     _configure_time()
 
+    logging.log('Authenticating...')
+    # Don't show for e-Paper displays.
+    if config.display.type != 'epd29b':
+      widget = widgets.MessageWidget(
+          screen, _AUTHENTICATING, fonts.DEFAULT_FONT
+      )
+      widget.render()
+      screen.flush()
+
+    result = departure_updater.rate_limits()
+    minute, hour, day, week = result.rate_limits()
+    logging.log(
+        'Rate limits! minute={}, hour={}, day={}, week={}',
+        minute,
+        hour,
+        day,
+        week,
+    )
+    if not result.has_quota():
+      widget = widgets.MessageWidget(
+          screen,
+          _OUT_OF_QUOTA.format(result.retry_after()),
+          fonts.DEFAULT_FONT,
+      )
+      widget.render()
+      screen.flush()
+      time.sleep(5)
+      screen.sleep()
+      logging.log('Sleeping for {}s', result.retry_after())
+      time.sleep(result.retry_after())
+      return
+
     logging.log('Get initial train departures')
-    # Don't show loading departures for e-Paper displays.
+    # Don't show for e-Paper displays.
     if config.display.type != 'epd29b':
       widget = widgets.MessageWidget(
           screen, _LOADING_DEPARTURES, fonts.DEFAULT_FONT
@@ -271,25 +305,29 @@ def run(config: config_module.Config):
     )
 
     update_interval = config.rtt.update_interval
+    active_time = config.display.active_time
+
     logging.log('Start updating departures every {} seconds', update_interval)
     while True:
-      for attempt in range(1, _MAX_ATTEMPTS + 1):
-        try:
-          departure_updater.update()
-          gc.collect()
-          break
-        except (OSError, ValueError) as e:
-          # Catch transient network or HTTP issues and retry
-          if isinstance(e, OSError) and e.errno == errno.ECONNABORTED:
-            logging.log('Received ECONNABORTED error, try reconnecting...')
-            _reconnect(wlan, config.wifi.ssid, config.wifi.password)
-          logging.log(
-              'Train update attempt {}/{} failed!', attempt, _MAX_ATTEMPTS
-          )
-          if attempt < _MAX_ATTEMPTS:
-            sys.print_exception(e)
-          else:
-            raise e
+      now = utils.get_uk_time()
+      if active_time is None or active_time.in_range(now):
+        for attempt in range(1, _MAX_ATTEMPTS + 1):
+          try:
+            departure_updater.update()
+            gc.collect()
+            break
+          except (OSError, ValueError) as e:
+            # Catch transient network or HTTP issues and retry
+            if isinstance(e, OSError) and e.errno == errno.ECONNABORTED:
+              logging.log('Received ECONNABORTED error, try reconnecting...')
+              _reconnect(wlan, config.wifi.ssid, config.wifi.password)
+            logging.log(
+                'Train update attempt {}/{} failed!', attempt, _MAX_ATTEMPTS
+            )
+            if attempt < _MAX_ATTEMPTS:
+              sys.print_exception(e)
+            else:
+              raise e
 
       for _ in range(update_interval):
         time.sleep(1)
